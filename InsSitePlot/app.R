@@ -2,6 +2,7 @@
 # install.packages('rsconnect')
 # to deploy the app
 # library(rsconnect)
+# setwd("/Users/lauradean/github/insertion_site_plots")
 # rsconnect::deployApp('InsSitePlot')
 
 # install packages if required
