@@ -25,11 +25,12 @@ source("APP_file_prep_for_insertion_site_plot.R")
 ui <- page_sidebar(
   title = "Insertion site plot",
   sidebar = sidebar("Plotting options",
+                    resizable = FALSE,
                     # input desired chromosome
-                    textInput(
-                      "chr",
-                      label = "Chromosome to plot:",
-                      value = "NZ_CP009273.1"
+                    selectInput(
+                      inputId = "chr",
+                      label = "Contig to plot:",
+                      choices = character()
                     ),
                     # input start position to plot
                     numericInput(
@@ -134,45 +135,41 @@ ui <- page_sidebar(
 ##########################
 # setup the server logic #
 ##########################
-server <- function(input, output) {
+server <- function(input, output, session) {
   
   options(shiny.maxRequestSize=30*1024^2)
   
   # make the insertions data frame from user input files #
   ########################################################
   
-  # # read in and prep fasta and inserions file
-  # fastaR <- reactive({
-  #   req(input$fasta_file)
-  #   prep_insertion_sites(read.fasta(input$fasta_file$datapath),
-  #                        read.table(input$insertions_file$datapath),
-  #                        input$chr, input$st, input$en
-  #                        )
-  #   
-  # })
+  # read in the fasta separately first so that we can grab the contig names for the user to choose from
+  genome_positions <- reactive({
+    req(input$fasta_file)
+    read.fasta(input$fasta_file$datapath)
+  })
+
+  observeEvent(genome_positions(), {
+    contigs <- unique(genome_positions()$chromosome)
+
+    updateSelectInput(
+      session,
+      "chr",
+      choices = contigs,
+      selected = contigs[1]
+    )
+  })
 
   insertion_sites_R <- reactive({
     #list required inputs before running
     req(input$fasta_file, input$gff_file, input$insertions_file, input$chr, input$st, input$en)
     #prep insertion files
-    prep_insertion_files(prep_insertion_sites(read.fasta(input$fasta_file$datapath),
+    prep_insertion_files(prep_insertion_sites(genome_positions(),
                                               read.table(input$insertions_file$datapath),
                                               input$chr, input$st, input$en
                                               ),
                          read.gff(input$gff_file$datapath, input$chr, input$st, input$en))
   })
   
-  
-  
-  
-  #   insertion_sites_R <- reactive({
-  #   #list required inputs before running
-  #   req(input$fasta_file, input$gff_file, input$insertions_file)
-  #   #prep insertion files
-  #   prep_insertion_files(read.fasta(input$fasta_file$datapath),
-  #                        read.gff(input$gff_file$datapath, input$chr, input$st, input$en),
-  #                        read.table(input$insertions_file$datapath))
-  # })
   
   # setup that doesn't depend on user input #
   ###########################################
