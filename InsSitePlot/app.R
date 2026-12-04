@@ -2,6 +2,7 @@
 # install.packages('rsconnect')
 # to deploy the app
 # library(rsconnect)
+# setwd("/Users/lauradean/github/insertion_site_plots")
 # rsconnect::deployApp('InsSitePlot')
 
 # install packages if required
@@ -25,11 +26,12 @@ source("APP_file_prep_for_insertion_site_plot.R")
 ui <- page_sidebar(
   title = "Insertion site plot",
   sidebar = sidebar("Plotting options",
+                    resizable = FALSE,
                     # input desired chromosome
-                    textInput(
-                      "chr",
-                      label = "Chromosome to plot:",
-                      value = "NZ_CP009273.1"
+                    selectInput(
+                      inputId = "chr",
+                      label = "Contig to plot:",
+                      choices = character()
                     ),
                     # input start position to plot
                     numericInput(
@@ -42,6 +44,11 @@ ui <- page_sidebar(
                       "en",
                       label = "End position:",
                       value = 20000
+                    ),
+                    checkboxInput(
+                      "SHOW_TITLES",
+                      "Show insertion file titles?",
+                      value = T
                     ),
                     # input whether forward and reverse strand features should be separated on the y-axis
                     checkboxInput(
@@ -63,17 +70,16 @@ ui <- page_sidebar(
                     ),
                     # input the colour for plotting forward insertion bars
                     selectInput("FWD_BAR_COLOUR",
-                                label = "Select colour for forward-strand insertion bars", 
-                                choices = list("blue" = "blue3", "red" = "red","darkred" = "darkred", "orange" = "orange2",
-                                               "green" = "green4", "purple" = "purple4", "yellow" = "yellow2",
-                                               "pink" = "deeppink2", "lightpink" = "pink", "black" = "black", "grey" = "grey30"), 
+                                label = "Select colour for forward-strand insertion bars",
+                                choices = colors(),
+#                                choices = list("blue" = "blue3", "red" = "red","darkred" = "darkred", "orange" = "orange2",
+#                                               "green" = "green4", "purple" = "purple4", "yellow" = "yellow2",
+#                                               "pink" = "deeppink2", "lightpink" = "pink", "black" = "black", "grey" = "grey30"),
                                 selected = "blue"),
                     # input the colour for plotting the reverse insertion bars
                     selectInput("REV_BAR_COLOUR",
                                 label = "Select colour for reverse-strand insertion bars", 
-                                choices = list("blue" = "blue3", "red" = "red","darkred" = "darkred", "orange" = "orange2",
-                                               "green" = "green4", "purple" = "purple4", "yellow" = "yellow2",
-                                               "pink" = "deeppink2", "lightpink" = "pink", "black" = "black", "grey" = "grey30"), 
+                                choices = colors(),
                                 selected = "pink"),
                     # input the maximum plot height
                     numericInput(
@@ -122,7 +128,8 @@ ui <- page_sidebar(
     ),
     card(
       card_header("Insertion site data upload:"),
-      fileInput("insertions_file", label = "the .insert_site_plot.gz file ouput from bacteria_tradis")
+      fileInput("insertions_file", label = "one or more .insert_site_plot.gz files ouput from bacteria_tradis",
+                multiple = T)
     )
   ),
 
@@ -134,45 +141,59 @@ ui <- page_sidebar(
 ##########################
 # setup the server logic #
 ##########################
-server <- function(input, output) {
+server <- function(input, output, session) {
   
   options(shiny.maxRequestSize=30*1024^2)
   
   # make the insertions data frame from user input files #
   ########################################################
   
-  # # read in and prep fasta and inserions file
-  # fastaR <- reactive({
-  #   req(input$fasta_file)
-  #   prep_insertion_sites(read.fasta(input$fasta_file$datapath),
-  #                        read.table(input$insertions_file$datapath),
-  #                        input$chr, input$st, input$en
-  #                        )
-  #   
-  # })
-
-  insertion_sites_R <- reactive({
-    #list required inputs before running
-    req(input$fasta_file, input$gff_file, input$insertions_file, input$chr, input$st, input$en)
-    #prep insertion files
-    prep_insertion_files(prep_insertion_sites(read.fasta(input$fasta_file$datapath),
-                                              read.table(input$insertions_file$datapath),
-                                              input$chr, input$st, input$en
-                                              ),
-                         read.gff(input$gff_file$datapath, input$chr, input$st, input$en))
+  # read in the fasta separately first so that we can grab the contig names for the user to choose from
+  genome_positions <- reactive({
+    req(input$fasta_file)
+    read.fasta(input$fasta_file$datapath)
   })
-  
-  
-  
-  
-  #   insertion_sites_R <- reactive({
+
+  observeEvent(genome_positions(), {
+    contigs <- unique(genome_positions()$chromosome)
+
+    updateSelectInput(
+      session,
+      "chr",
+      choices = contigs,
+      selected = contigs[1]
+    )
+  })
+
+  # insertion_sites_R <- reactive({
   #   #list required inputs before running
-  #   req(input$fasta_file, input$gff_file, input$insertions_file)
+  #   req(input$fasta_file, input$gff_file, input$insertions_file, input$chr, input$st, input$en)
   #   #prep insertion files
-  #   prep_insertion_files(read.fasta(input$fasta_file$datapath),
-  #                        read.gff(input$gff_file$datapath, input$chr, input$st, input$en),
-  #                        read.table(input$insertions_file$datapath))
+  #   prep_insertion_files(prep_insertion_sites(genome_positions(),
+  #                                             read.table(input$insertions_file$datapath),
+  #                                             input$chr, input$st, input$en
+  #                                             ),
+  #                        read.gff(input$gff_file$datapath, input$chr, input$st, input$en))
   # })
+  
+  insertion_sites_R <- reactive({
+    req(input$fasta_file, input$gff_file, input$insertions_file, input$chr, input$st, input$en)
+    # read in gff
+    gff <- read.gff(input$gff_file$datapath, input$chr, input$st, input$en)
+    # prep insertion files
+    sites_by_file <- lapply(seq_len(nrow(input$insertions_file)), function(i) {
+      insertions <- read.table(input$insertions_file$datapath[i])
+      
+      sites <- prep_insertion_sites(
+        genome_positions(),
+        insertions, input$chr, input$st, input$en)
+      
+      prep_insertion_files(sites, gff)
+    })
+    
+    names(sites_by_file) <- make.unique(input$insertions_file$name)
+    sites_by_file
+  })
   
   # setup that doesn't depend on user input #
   ###########################################
@@ -186,12 +207,18 @@ server <- function(input, output) {
   ############
   plot_to_save <- reactive({
     
+    # # get the insertion sites from the input files
+    # insertion_sites <- insertion_sites_R()
+    # 
+    # # filter data to the region for plotting
+    # my_region <- dplyr::filter(insertion_sites, chromosome == input$chr & position >= input$st & position <= input$en)
+
     # get the insertion sites from the input files
-    insertion_sites <- insertion_sites_R()
+    sites_by_file <- insertion_sites_R()
     
-    # filter data to the region for plotting
-    my_region <- dplyr::filter(insertion_sites, chromosome == input$chr & position >= input$st & position <= input$en)
-    
+    # Use the first file's annotations to build the shared feature plot
+    my_region <- dplyr::filter(sites_by_file[[1]], chromosome == input$chr & position >= input$st & position <= input$en)
+        
     # Summarise the genomic coordinates of each feature ###
     features <- if (all(is.na(my_region$feature_ID))) {
       tibble::tibble(
@@ -328,27 +355,88 @@ server <- function(input, output) {
       as.character()
     
     # INSERTIONS PLOT
-    p_insertions <- 
+    # p_insertions <- 
+    #   ggplot() +
+    #   # Forward insertion bars
+    #   geom_rect(data = fwd_bars,
+    #             aes(xmin = position - ((input$en - input$st) /1000), xmax = position + ((input$en - input$st) /1000),
+    #                 ymin = ymin, ymax = ymax), fill = input$FWD_BAR_COLOUR, alpha = 0.5) +
+    #   #  Reverse insertion bars
+    #   geom_rect(data = rev_bars,
+    #             aes(xmin = position - ((input$en - input$st) /1000), xmax = position + ((input$en - input$st) /1000),
+    #                 ymin = ymin, ymax = ymax), fill = input$REV_BAR_COLOUR, alpha = 0.5) +
+    #   # Axis labels and theme
+    #   labs(x = "Genomic position (bp)", y = {if (input$BINARY) "Insertions" else "Insertion count"}) +
+    #   {if (!is.null(input$MAX_PLOT_HEIGHT)) coord_cartesian(ylim = c(0, input$MAX_PLOT_HEIGHT))} +
+    #   scale_y_continuous(labels = {if (input$BINARY) NULL else abs}, limits = c(0, NA), expand = expansion(mult = c(0, 0.02))) +
+    #   theme_classic() +
+    #   theme(axis.title = element_text(size = 12),
+    #         plot.title = element_text(size = 14, face = "bold"),
+    #         axis.text.y = {if (input$BINARY) element_blank() else element_text()},
+    #         axis.ticks.y = {if (input$BINARY) element_blank() else element_line()},
+    #         axis.line.y = {if (input$BINARY) element_blank() else element_line()},
+    #         plot.margin = margin(0, 0, 0, 0))
+    
+    p_insertions <- purrr::imap(sites_by_file, function(sites, file_name) {
+      region <- dplyr::filter(sites, chromosome == input$chr, position >= input$st, position <= input$en)
+      
+      if (input$BINARY) {
+        fwd_bars <- region %>%
+          dplyr::filter(fwd_insertions > 0) %>%
+          dplyr::mutate(ymin = 0, ymax = 10)
+        
+        rev_bars <- region %>%
+          dplyr::filter(rev_insertions > 0) %>%
+          dplyr::mutate(ymin = 0, ymax = 10)
+      } else {
+        fwd_bars <- region %>%
+          dplyr::mutate(ymin = 0, ymax = fwd_insertions)
+        
+        rev_bars <- region %>%
+          dplyr::mutate(ymin = 0, ymax = rev_insertions)
+      }
+      
       ggplot() +
-      # Forward insertion bars
-      geom_rect(data = fwd_bars,
-                aes(xmin = position - ((input$en - input$st) /1000), xmax = position + ((input$en - input$st) /1000),
-                    ymin = ymin, ymax = ymax), fill = input$FWD_BAR_COLOUR, alpha = 0.5) +
-      #  Reverse insertion bars
-      geom_rect(data = rev_bars,
-                aes(xmin = position - ((input$en - input$st) /1000), xmax = position + ((input$en - input$st) /1000),
-                    ymin = ymin, ymax = ymax), fill = input$REV_BAR_COLOUR, alpha = 0.5) +
-      # Axis labels and theme
-      labs(x = "Genomic position (bp)", y = {if (input$BINARY) "Insertions" else "Insertion count"}) +
-      {if (!is.null(input$MAX_PLOT_HEIGHT)) coord_cartesian(ylim = c(0, input$MAX_PLOT_HEIGHT))} +
-      scale_y_continuous(labels = {if (input$BINARY) NULL else abs}, limits = c(0, NA), expand = expansion(mult = c(0, 0.02))) +
-      theme_classic() +
-      theme(axis.title = element_text(size = 12),
-            plot.title = element_text(size = 14, face = "bold"),
-            axis.text.y = {if (input$BINARY) element_blank() else element_text()},
-            axis.ticks.y = {if (input$BINARY) element_blank() else element_line()},
-            axis.line.y = {if (input$BINARY) element_blank() else element_line()},
-            plot.margin = margin(0, 0, 0, 0))
+        geom_rect(
+          data = fwd_bars,
+          aes(
+            xmin = position - ((input$en - input$st) / 1000),
+            xmax = position + ((input$en - input$st) / 1000),
+            ymin = ymin, ymax = ymax
+          ),
+          fill = input$FWD_BAR_COLOUR, alpha = 0.5
+        ) +
+        geom_rect(
+          data = rev_bars,
+          aes(
+            xmin = position - ((input$en - input$st) / 1000),
+            xmax = position + ((input$en - input$st) / 1000),
+            ymin = ymin, ymax = ymax
+          ),
+          fill = input$REV_BAR_COLOUR, alpha = 0.5
+        ) +
+        labs(
+          title = if (input$SHOW_TITLES) file_name else NULL,
+          x = "Genomic position (bp)",
+          y = if (input$BINARY) "Insertions" else "Insertion count"
+        ) +
+        {if (!is.null(input$MAX_PLOT_HEIGHT))
+          coord_cartesian(ylim = c(0, input$MAX_PLOT_HEIGHT))} +
+        scale_y_continuous(
+          labels = if (input$BINARY) NULL else abs,
+          limits = c(0, NA),
+          expand = expansion(mult = c(0, 0.02))
+        ) +
+        theme_classic() +
+        theme(
+          axis.title = element_text(size = 12),
+          plot.title = element_text(size = 14, face = "bold"),
+          axis.text.y = if (input$BINARY) element_blank() else element_text(),
+          axis.ticks.y = if (input$BINARY) element_blank() else element_line(),
+          axis.line.y = if (input$BINARY) element_blank() else element_line(),
+          plot.margin = margin(0, 0, 0, 0)
+        )
+    })
     
     # FEATURES PLOT
     p_features <- ggplot() +
@@ -428,13 +516,16 @@ server <- function(input, output) {
             plot.margin = margin(0, 0, 0, 0))
     
     # plot the two together
-    p_insertions / p_features +
-      plot_layout(heights = c(3, 1))
+    # p_insertions / p_features +
+    #   plot_layout(heights = c(3, 1))
     
-#    # save the plot
-#    ggsave(input$OUT_FILE, device = "pdf", units = "cm",
-#           height = input$PLOT_HEIGHT, input$width = PLOT_WIDTH)
+    patchwork::wrap_plots(
+      c(p_insertions, list(p_features)),
+      ncol = 1,
+      heights = c(rep(3, length(p_insertions)), 1)
+    )
     
+
     
   })
 
