@@ -117,22 +117,23 @@ ui <- page_sidebar(
                       label = "Save the plot"
                       )
                     ),
+  p("Upload your genome information either as fasta + gff files or as an embl file, plus one or more insertion site files for plotting"),
   layout_columns(fill = F,
     card(
-      card_header("Genome assembly upload:"),
-      fileInput("fasta_file", label = "must be in fasta format (.fa .fasta .fna)")
+      card_header("Fasta file upload:"),
+      fileInput("fasta_file", label = "")
     ),
     card(
-      card_header("Annotation file upload:"),
-      fileInput("gff_file", label = "must be in gff format (.gff)")
+      card_header("GFF file upload:"),
+      fileInput("gff_file", label = "")
     ),
     card(
       card_header("EMBL file upload:"),
-      fileInput("embl_file", label = "must be in embl format (.embl)")
+      fileInput("embl_file", label = "")
     ),
     card(
       card_header("Insertion site data upload:"),
-      fileInput("insertions_file", label = "one or more .insert_site_plot.gz files ouput from bacteria_tradis",
+      fileInput("insertions_file", label = "",
                 multiple = T)
     )
   ),
