@@ -152,8 +152,6 @@ server <- function(input, output, session) {
   # make the insertions data frame from user input files #
   ########################################################
   
-  options(shiny.maxRequestSize = 30 * 1024^2)
-  
   has_embl <- reactive({
     !is.null(input$embl_file) && nrow(input$embl_file) > 0
   })
