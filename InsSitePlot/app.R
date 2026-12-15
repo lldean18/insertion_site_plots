@@ -127,6 +127,10 @@ ui <- page_sidebar(
       fileInput("gff_file", label = "must be in gff format (.gff)")
     ),
     card(
+      card_header("EMBL file upload:"),
+      fileInput("embl_file", label = "must be in embl format (.embl)")
+    ),
+    card(
       card_header("Insertion site data upload:"),
       fileInput("insertions_file", label = "one or more .insert_site_plot.gz files ouput from bacteria_tradis",
                 multiple = T)
@@ -148,15 +152,24 @@ server <- function(input, output, session) {
   # make the insertions data frame from user input files #
   ########################################################
   
-  # read in the fasta separately first so that we can grab the contig names for the user to choose from
-  genome_positions <- reactive({
-    req(input$fasta_file)
-    read.fasta(input$fasta_file$datapath)
+  options(shiny.maxRequestSize = 30 * 1024^2)
+  
+  has_embl <- reactive({
+    !is.null(input$embl_file) && nrow(input$embl_file) > 0
   })
-
+  
+  genome_positions <- reactive({
+    if (has_embl()) {
+      read.embl.fasta(input$embl_file$datapath)
+    } else {
+      req(input$fasta_file)
+      read.fasta(input$fasta_file$datapath)
+    }
+  })
+  
   observeEvent(genome_positions(), {
     contigs <- unique(genome_positions()$chromosome)
-
+    
     updateSelectInput(
       session,
       "chr",
@@ -164,29 +177,37 @@ server <- function(input, output, session) {
       selected = contigs[1]
     )
   })
-
-  # insertion_sites_R <- reactive({
-  #   #list required inputs before running
-  #   req(input$fasta_file, input$gff_file, input$insertions_file, input$chr, input$st, input$en)
-  #   #prep insertion files
-  #   prep_insertion_files(prep_insertion_sites(genome_positions(),
-  #                                             read.table(input$insertions_file$datapath),
-  #                                             input$chr, input$st, input$en
-  #                                             ),
-  #                        read.gff(input$gff_file$datapath, input$chr, input$st, input$en))
-  # })
   
   insertion_sites_R <- reactive({
-    req(input$fasta_file, input$gff_file, input$insertions_file, input$chr, input$st, input$en)
-    # read in gff
-    gff <- read.gff(input$gff_file$datapath, input$chr, input$st, input$en)
-    # prep insertion files
+    req(input$insertions_file, input$chr, input$st, input$en)
+    
+    if (has_embl()) {
+      gff <- read.embl.gff(
+        input$embl_file$datapath,
+        input$chr,
+        input$st,
+        input$en
+      )
+    } else {
+      req(input$fasta_file, input$gff_file)
+      gff <- read.gff(
+        input$gff_file$datapath,
+        input$chr,
+        input$st,
+        input$en
+      )
+    }
+    
     sites_by_file <- lapply(seq_len(nrow(input$insertions_file)), function(i) {
       insertions <- read.table(input$insertions_file$datapath[i])
       
       sites <- prep_insertion_sites(
         genome_positions(),
-        insertions, input$chr, input$st, input$en)
+        insertions,
+        input$chr,
+        input$st,
+        input$en
+      )
       
       prep_insertion_files(sites, gff)
     })
@@ -194,6 +215,116 @@ server <- function(input, output, session) {
     names(sites_by_file) <- make.unique(input$insertions_file$name)
     sites_by_file
   })
+  
+  # has_embl <- reactive({
+  #   !is.null(input$embl_file) && nrow(input$embl_file) > 0
+  # })
+  # 
+  # # Keep FASTA loading independent so the contig selector can populate
+  # # before a chromosome or region has been selected.
+  # genome_positions <- reactive({
+  #   if (has_embl()) {
+  #     read.embl(input$embl_file$datapath)$genome_positions
+  #   } else {
+  #     req(input$fasta_file)
+  #     read.fasta(input$fasta_file$datapath)
+  #   }
+  # })
+  # 
+  # observeEvent(genome_positions(), {
+  #   contigs <- unique(genome_positions()$chromosome)
+  #   
+  #   updateSelectInput(
+  #     session,
+  #     "chr",
+  #     choices = contigs,
+  #     selected = contigs[1]
+  #   )
+  # })
+  # 
+  # insertion_sites_R <- reactive({
+  #   req(input$insertions_file, input$chr, input$st, input$en)
+  #   
+  #   if (has_embl()) {
+  #     # EMBL supplies both sequence positions and annotations.
+  #     gff <- read.embl(input$embl_file$datapath)$gff
+  #     gff <- dplyr::filter(
+  #       gff,
+  #       chromosome == input$chr,
+  #       start >= input$st,
+  #       end <= input$en
+  #     )
+  #   } else {
+  #     # Preserve the existing FASTA/GFF behavior, including immediate
+  #     # filtering by the selected contig and region.
+  #     req(input$fasta_file, input$gff_file)
+  #     gff <- read.gff(
+  #       input$gff_file$datapath,
+  #       input$chr,
+  #       input$st,
+  #       input$en
+  #     )
+  #   }
+  #   
+  #   sites_by_file <- lapply(seq_len(nrow(input$insertions_file)), function(i) {
+  #     insertions <- read.table(input$insertions_file$datapath[i])
+  #     
+  #     sites <- prep_insertion_sites(
+  #       genome_positions(),
+  #       insertions,
+  #       input$chr,
+  #       input$st,
+  #       input$en
+  #     )
+  #     
+  #     prep_insertion_files(sites, gff)
+  #   })
+  #   
+  #   names(sites_by_file) <- make.unique(input$insertions_file$name)
+  #   sites_by_file
+  # })
+  
+
+
+  
+  ###############################
+  
+  # code for just the fasta and gff input files
+  # # read in the fasta separately first so that we can grab the contig names for the user to choose from
+  # genome_positions <- reactive({
+  #   req(input$fasta_file)
+  #   read.fasta(input$fasta_file$datapath)
+  # })
+  # 
+  # observeEvent(genome_positions(), {
+  #   contigs <- unique(genome_positions()$chromosome)
+  # 
+  #   updateSelectInput(
+  #     session,
+  #     "chr",
+  #     choices = contigs,
+  #     selected = contigs[1]
+  #   )
+  # })
+  # 
+  # insertion_sites_R <- reactive({
+  #   req(input$fasta_file, input$gff_file, input$insertions_file, input$chr, input$st, input$en)
+  #   # read in gff
+  #   gff <- read.gff(input$gff_file$datapath, input$chr, input$st, input$en)
+  #   # prep insertion files
+  #   sites_by_file <- lapply(seq_len(nrow(input$insertions_file)), function(i) {
+  #     insertions <- read.table(input$insertions_file$datapath[i])
+  #     
+  #     sites <- prep_insertion_sites(
+  #       genome_positions(),
+  #       insertions, input$chr, input$st, input$en)
+  #     
+  #     prep_insertion_files(sites, gff)
+  #   })
+  #   
+  #   names(sites_by_file) <- make.unique(input$insertions_file$name)
+  #   sites_by_file
+  # })
   
   # setup that doesn't depend on user input #
   ###########################################
@@ -207,12 +338,6 @@ server <- function(input, output, session) {
   ############
   plot_to_save <- reactive({
     
-    # # get the insertion sites from the input files
-    # insertion_sites <- insertion_sites_R()
-    # 
-    # # filter data to the region for plotting
-    # my_region <- dplyr::filter(insertion_sites, chromosome == input$chr & position >= input$st & position <= input$en)
-
     # get the insertion sites from the input files
     sites_by_file <- insertion_sites_R()
     
