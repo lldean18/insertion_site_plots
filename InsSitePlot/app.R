@@ -25,6 +25,7 @@ source("APP_file_prep_for_insertion_site_plot.R")
 # Set up the user interface for the app
 ui <- page_sidebar(
   title = "Insertion site plot",
+  theme = bs_theme(preset = "flatly"),
   sidebar = sidebar("Plotting options",
                     resizable = FALSE,
                     # input desired chromosome
@@ -117,7 +118,7 @@ ui <- page_sidebar(
                       label = "Save the plot"
                       )
                     ),
-  p("Upload your genome information either as fasta + gff files or as an embl file, plus one or more insertion site files for plotting"),
+  p("Upload your genome information either as fasta + gff files or as an embl file, plus one or more insertion site files for plotting:"),
   layout_columns(fill = F,
     card(
       card_header("Fasta file upload:"),
@@ -147,6 +148,8 @@ ui <- page_sidebar(
 # setup the server logic #
 ##########################
 server <- function(input, output, session) {
+  
+#  bs_themer() # decide on a theme
   
   options(shiny.maxRequestSize=30*1024^2)
   
