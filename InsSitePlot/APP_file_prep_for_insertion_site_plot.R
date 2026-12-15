@@ -86,6 +86,205 @@ read.gff <- function(gff_file, chr, st, en) {
 #insertions <- read.table("BWtacXpress1_EKDL260002324-1A_23GK55LT4_L5_1.fq.gz.NZ_CP009273.1.insert_site_plot.gz")
 #insertions <- read.table("combined.insert_site_plot.gz")
 
+# function to read in a embl file instead and get the fasta info
+#embl_file = "example_data/ecoli/GCA_000750555.1.embl"
+read.embl.fasta <- function(embl_file) {
+  lines <- readLines(embl_file, warn = FALSE)
+  
+  positions <- list()
+  record_id <- NULL
+  in_sequence <- FALSE
+  sequence_length <- 0L
+  
+  save_record <- function(id, length) {
+    if (is.null(id) || length == 0L) return(NULL)
+    
+    data.frame(
+      chromosome = id,
+      position = seq_len(length),
+      stringsAsFactors = FALSE
+    )
+  }
+  
+  for (line in lines) {
+    if (startsWith(line, "ID")) {
+      if (in_sequence) {
+        record <- save_record(record_id, sequence_length)
+        if (!is.null(record)) positions[[length(positions) + 1L]] <- record
+      }
+      
+      record_id <- sub("^ID[[:space:]]+([^;[:space:]]+).*", "\\1", line)
+      in_sequence <- FALSE
+      sequence_length <- 0L
+      
+    } else if (startsWith(line, "SQ")) {
+      in_sequence <- TRUE
+      
+    } else if (identical(trimws(line), "//")) {
+      if (in_sequence) {
+        record <- save_record(record_id, sequence_length)
+        if (!is.null(record)) positions[[length(positions) + 1L]] <- record
+      }
+      
+      record_id <- NULL
+      in_sequence <- FALSE
+      sequence_length <- 0L
+      
+    } else if (in_sequence) {
+      # EMBL sequence lines contain bases followed by a base count.
+      bases <- gsub("[^A-Za-z]", "", line)
+      sequence_length <- sequence_length + nchar(bases)
+    }
+  }
+  
+  if (in_sequence) {
+    record <- save_record(record_id, sequence_length)
+    if (!is.null(record)) positions[[length(positions) + 1L]] <- record
+  }
+  
+  if (!length(positions)) {
+    return(data.frame(chromosome = character(), position = integer()))
+  }
+  
+  do.call(rbind, positions)
+}
+#test_embl <- read.embl.fasta(embl_file)
+
+# function to read in a embl file instead and get the gff info
+#embl_file = "example_data/ecoli/GCA_000750555.1.embl"
+read.embl.gff <- function(embl_file, chr, st, en) {
+  lines <- readLines(embl_file, warn = FALSE)
+  
+  features <- list()
+  record_id <- NULL
+  current <- NULL
+  
+  save_feature <- function(feature, id) {
+    if (is.null(feature) || is.null(id)) return(NULL)
+    
+    location <- gsub("[[:space:]]", "", feature$location)
+    strand <- "+"
+    
+    if (grepl("^complement\\(", location)) {
+      strand <- "-"
+      location <- sub("^complement\\((.*)\\)$", "\\1", location)
+    }
+    
+    # Skip locations that represent multiple intervals.
+    if (grepl("^(join|order)\\(", location)) return(NULL)
+    
+    location <- gsub("[<>]", "", location)
+    bounds <- regmatches(
+      location,
+      regexec("^([0-9]+)(\\.\\.([0-9]+))?$", location)
+    )[[1]]
+    
+    if (!length(bounds)) return(NULL)
+    
+    feature_start <- as.integer(bounds[2])
+    feature_end <- if (nzchar(bounds[4])) as.integer(bounds[4]) else feature_start
+    
+    get_qualifier <- function(name) {
+      hits <- grep(paste0("^/", name, "="), feature$qualifiers, value = TRUE)
+      if (!length(hits)) return(NA_character_)
+      
+      value <- sub(paste0("^/", name, "="), "", hits[1])
+      value <- sub('^"', "", value)
+      sub('"$', "", value)
+    }
+    
+    feature_name <- get_qualifier("gene")
+    if (is.na(feature_name)) feature_name <- get_qualifier("locus_tag")
+    if (is.na(feature_name)) feature_name <- get_qualifier("product")
+    if (is.na(feature_name)) feature_name <- get_qualifier("Name")
+    if (is.na(feature_name)) feature_name <- "Unknown"
+    
+    feature_id <- get_qualifier("locus_tag")
+    if (is.na(feature_id)) feature_id <- get_qualifier("ID")
+    if (is.na(feature_id)) feature_id <- "Unknown"
+    
+    data.frame(
+      chromosome = id,
+      source = "EMBL",
+      feature_type = feature$type,
+      start = feature_start,
+      end = feature_end,
+      score = NA_character_,
+      feature_strand = strand,
+      feature_phase = NA_character_,
+      attributes = paste(feature$qualifiers, collapse = ";"),
+      feature_name = feature_name,
+      feature_ID = feature_id,
+      stringsAsFactors = FALSE
+    )
+  }
+  
+  for (line in lines) {
+    if (startsWith(line, "ID")) {
+      record_id <- sub("^ID[[:space:]]+([^;[:space:]]+).*", "\\1", line)
+    }
+    
+    if (startsWith(line, "FT")) {
+      content <- trimws(sub("^FT[[:space:]]*", "", line))
+      
+      # A feature key and location start a feature record.
+      if (grepl("^[[:alnum:]_]+[[:space:]]+", content) &&
+          !startsWith(content, "/")) {
+        saved <- save_feature(current, record_id)
+        if (!is.null(saved)) features[[length(features) + 1L]] <- saved
+        
+        parts <- strsplit(content, "[[:space:]]+", perl = TRUE)[[1]]
+        current <- list(
+          type = parts[1],
+          location = paste(parts[-1], collapse = ""),
+          qualifiers = character()
+        )
+        
+      } else if (!is.null(current)) {
+        if (startsWith(content, "/")) {
+          current$qualifiers <- c(current$qualifiers, content)
+        } else if (length(current$qualifiers)) {
+          last <- length(current$qualifiers)
+          current$qualifiers[last] <- paste(current$qualifiers[last], content)
+        } else {
+          current$location <- paste0(current$location, content)
+        }
+      }
+    } else if (startsWith(line, "SQ")) {
+      saved <- save_feature(current, record_id)
+      if (!is.null(saved)) features[[length(features) + 1L]] <- saved
+      current <- NULL
+    }
+  }
+  
+  saved <- save_feature(current, record_id)
+  if (!is.null(saved)) features[[length(features) + 1L]] <- saved
+  
+  if (!length(features)) {
+    return(data.frame(
+      chromosome = character(), source = character(),
+      feature_type = character(), start = integer(), end = integer(),
+      score = character(), feature_strand = character(),
+      feature_phase = character(), attributes = character(),
+      feature_name = character(), feature_ID = character()
+    ))
+  }
+  
+  gff <- do.call(rbind, features)
+  
+  # Omit the source feature, which describes the whole record.
+  gff <- gff[gff$feature_type != "source", , drop = FALSE]
+  
+  # Apply the selected region filter.
+  gff <- dplyr::filter(
+    gff,
+    chromosome == chr & start >= st & end <= en
+  )
+  
+  gff
+}
+#test_embl <- read.embl.gff(embl_file, "CP009273", 10000, 20000 )
+
 #####################################################
 ########## TRYING TO USE LESS MEMORY ################
 ### process insertion sites only then filter
